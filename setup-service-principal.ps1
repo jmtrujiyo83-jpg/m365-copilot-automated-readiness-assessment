@@ -16,13 +16,18 @@
 #>
 
 #Requires -Version 5.1
+[CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = "High")]
+
 
 # Configuration
 $AppName = "M365 Copilot Readiness Assessment Tool"
 $SecretExpirationDays = 30
 
 # Color output
-function Write-Success { param($Message) Write-Host "✓ $Message" -ForegroundColor Green }
+function Write-Success { param($Message,
+ [Parameter(Mandatory = $false)]
+ [switch]$Apply
+) Write-Host "✓ $Message" -ForegroundColor Green }
 function Write-Info { param($Message) Write-Host "ℹ $Message" -ForegroundColor Cyan }
 function Write-Warn { param($Message) Write-Host "⚠ $Message" -ForegroundColor Yellow }
 function Write-Fail { param($Message) Write-Host "✗ $Message" -ForegroundColor Red }
@@ -53,8 +58,52 @@ if (-not (Get-Module -ListAvailable -Name Microsoft.Graph.Applications)) {
 # Force import to avoid version conflicts
 Write-Info "Loading Microsoft.Graph modules..."
 try {
-    Import-Module Microsoft.Graph.Authentication -Force
-    Import-Module Microsoft.Graph.Applications -Force
+
+# Safe default: report the plan and exit unless -Apply is supplied.
+if (-not $Apply) {
+ Write-Host "`n== PREFLIGHT: no authentication or tenant mutation will occur ==" -ForegroundColor Cyan
+ Write-Host "Application: $AppName"
+ Write-Host "Graph scopes:"
+ @(
+  "Application.ReadWrite.All",
+  "Directory.Read.All",
+  "RoleManagement.ReadWrite.Directory",
+  "AppRoleAssignment.ReadWrite.All"
+ ) | ForEach-Object { Write-Host " - $_" }
+
+ $authAvailable = Get-Module Microsoft.Graph.Authentication -ListAvailable |
+  Where-Object Version -eq ([version]"2.41.2") |
+  Select-Object -First 1
+
+ $appsAvailable = Get-Module Microsoft.Graph.Applications -ListAvailable |
+  Where-Object Version -eq ([version]"2.41.2") |
+  Select-Object -First 1
+
+ if (-not $authAvailable -or -not $appsAvailable) {
+  throw "Required Microsoft Graph module family 2.41.2 is unavailable."
+ }
+
+ Write-Host "Microsoft.Graph.Authentication: $($authAvailable.Version) | $($authAvailable.ModuleBase)"
+ Write-Host "Microsoft.Graph.Applications: $($appsAvailable.Version) | $($appsAvailable.ModuleBase)"
+ Write-Host "Planned mutation categories:"
+ Write-Host " - Entra application create, update, or delete"
+ Write-Host " - application credential creation"
+ Write-Host " - service principal creation"
+ Write-Host " - directory role creation or activation"
+ Write-Host " - directory role membership assignment"
+ Write-Host "`nPREFLIGHT complete. Re-run with -Apply to permit authentication and ShouldProcess-governed provisioning."
+ return
+}
+
+if (-not $PSCmdlet.ShouldProcess(
+ "Microsoft Entra tenant",
+ "Run M365 Copilot readiness provisioning"
+)) {
+ return
+}
+
+    Import-Module Microsoft.Graph.Authentication -RequiredVersion 2.41.2 -Force -ErrorAction Stop
+    Import-Module Microsoft.Graph.Applications -RequiredVersion 2.41.2 -Force -ErrorAction Stop
     Write-Success "Modules loaded"
 } catch {
     Write-Warn "Module import issue. Close PowerShell and run script in fresh session."
